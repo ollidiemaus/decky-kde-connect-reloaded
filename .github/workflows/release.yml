@@ -1,0 +1,83 @@
+name: Release
+
+# Pushing a vX.Y.Z tag, or publishing a release with a new vX.Y.Z tag from
+# GitHub's web interface, gives a stable GitHub release with one
+# decky-kde-connect-reloaded.zip holding a single decky-kde-connect-reloaded/
+# folder, the shape deckyup needs
+# (docs/adr/0001-display-name-and-release-shape-are-frozen.md).
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The tag is the version: write it into package.json before building,
+      # so the zip carries it whatever version main has committed.
+      - name: Set package.json version from tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not vX.Y.Z"
+            exit 1
+          fi
+          npm pkg set version="$version"
+          grep -n '"version"' package.json
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q -n 4
+
+      - name: Assemble decky-kde-connect-reloaded.zip
+        run: |
+          out=build/decky-kde-connect-reloaded
+          mkdir -p "$out/dist" "$out/py_modules"
+          cp dist/index.js "$out/dist/"
+          cp main.py plugin.json package.json LICENSE README.md "$out/"
+          cp -r py_modules/kde_connect "$out/py_modules/"
+          find "$out" -name __pycache__ -type d -prune -exec rm -rf {} +
+          (cd build && zip -r ../decky-kde-connect-reloaded.zip decky-kde-connect-reloaded)
+          unzip -l decky-kde-connect-reloaded.zip
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A release published from GitHub's web interface already exists
+        # (publishing it pushed the tag): attach the zip to it and keep its
+        # title and notes. A pushed tag has no release yet: create one, with
+        # docs/releases/<tag>.md, if there is one, above the generated notes.
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" decky-kde-connect-reloaded.zip --clobber
+          else
+            notes=()
+            if [ -f "docs/releases/$GITHUB_REF_NAME.md" ]; then
+              notes=(--notes-file "docs/releases/$GITHUB_REF_NAME.md")
+            fi
+            gh release create "$GITHUB_REF_NAME" decky-kde-connect-reloaded.zip \
+              --title "$GITHUB_REF_NAME" \
+              "${notes[@]}" \
+              --generate-notes \
+              --latest
+          fi

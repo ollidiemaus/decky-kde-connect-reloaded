@@ -1,0 +1,13 @@
+{
+  "name": "KDE Connect Reloaded",
+  "author": "Oliver Maus",
+  "flags": [],
+  "api_version": 1,
+  "repository": "https://github.com/ollidiemaus/decky-kde-connect-reloaded",
+  "homepage": "https://github.com/ollidiemaus/decky-kde-connect-reloaded",
+  "publish": {
+    "tags": ["kde-connect", "control", "utility"],
+    "description": "Run KDE Connect in Game Mode, always or only alongside Linked games: your phone as touchpad, keyboard and remote.",
+    "image": "https://opengraph.githubassets.com/1/ollidiemaus/decky-kde-connect-reloaded"
+  }
+}
