@@ -1,0 +1,35 @@
+# Frontend
+node_modules/
+.pnpm-store/
+dist/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Release assembly (.github/workflows/release.yml)
+build/
+decky-kde-connect-reloaded.zip
+
+# Decky CLI and the loader's own module, if present locally
+out/
+cli/
+decky_plugin.py
+
+# Logs and secrets
+*.log
+.env
+
+# Editors and OS
+.vscode/settings.json
+.idea/
+*.iml
+*.swp
+.DS_Store
+Thumbs.db
+.direnv/
+
+# Claude Code worktrees
+.claude/worktrees/
