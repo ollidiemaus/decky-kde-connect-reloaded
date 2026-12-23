@@ -4,7 +4,6 @@ import { callable } from "@decky/api";
 export interface Result {
   ok: boolean;
   message: string;
-  error?: string | null;
 }
 
 export type Mode = "off" | "linked_games" | "always_on";
@@ -36,7 +35,7 @@ export interface State extends Result {
   /** Why KDE Connect is on or off, such as "Off: no Linked game is running". */
   reason: string;
   /** What is wrong right now, if anything. */
-  error: string | null;
+  problem: string | null;
   linked_games: LinkedGame[];
   devices: Device[];
 }
@@ -60,6 +59,24 @@ export async function settle<R extends Result>(call: () => Promise<R>): Promise<
   try {
     return await call();
   } catch (e) {
-    return { ok: false, error: "internal", message: `Unexpected error: ${e}` } as R;
+    return { ok: false, message: `Unexpected error: ${e}` } as R;
   }
+}
+
+let lastEdit: Promise<unknown> = Promise.resolve();
+
+/**
+ * Change the Linked games, one edit after the other and each on what is stored
+ * by then, so a quick second edit can't undo the first.
+ */
+export function editLinkedGames(edit: (games: Game[]) => Game[]): Promise<Result> {
+  const result = lastEdit.then(() =>
+    settle<Result>(async () => {
+      const state = await getState();
+      if (!state.ok) return state;
+      return setLinkedGames(edit(state.linked_games.map(({ app_id, name }) => ({ app_id, name }))));
+    }),
+  );
+  lastEdit = result;
+  return result;
 }

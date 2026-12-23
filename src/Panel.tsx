@@ -12,6 +12,7 @@ import {
   acceptPairing,
   cancelPairing,
   Device,
+  editLinkedGames,
   Game,
   getState,
   LinkedGame,
@@ -20,7 +21,6 @@ import {
   rejectPairing,
   requestPairing,
   Result,
-  setLinkedGames,
   setMode,
   settle,
   State,
@@ -55,7 +55,7 @@ function ModeSection({ state, run }: { state: State; run: Run }) {
       <PanelSectionRow>
         <Field
           label={state.reason}
-          description={state.error && <span style={{ color: "#ff6b6b" }}>{state.error}</span>}
+          description={state.problem && <span style={{ color: "#ff6b6b" }}>{state.problem}</span>}
           focusable
         />
       </PanelSectionRow>
@@ -64,8 +64,11 @@ function ModeSection({ state, run }: { state: State; run: Run }) {
 }
 
 function LinkedGamesSection({ games, run }: { games: LinkedGame[]; run: Run }) {
-  const save = (next: Game[]) =>
-    run(() => setLinkedGames(next.map(({ app_id, name }) => ({ app_id, name }))));
+  const without = (list: Game[], game: Game) =>
+    list.filter((other) => other.app_id !== game.app_id);
+  const link = (game: Game) =>
+    run(() => editLinkedGames((linked) => [...without(linked, game), game]));
+  const remove = (game: Game) => run(() => editLinkedGames((linked) => without(linked, game)));
   return (
     <PanelSection title="Linked games">
       <PanelSectionRow>
@@ -77,7 +80,7 @@ function LinkedGamesSection({ games, run }: { games: LinkedGame[]; run: Run }) {
             layout="below"
             label={game.name}
             description={game.running ? "Running" : undefined}
-            onClick={() => save(games.filter((other) => other.app_id !== game.app_id))}
+            onClick={() => remove(game)}
           >
             Remove
           </ButtonItem>
@@ -86,9 +89,7 @@ function LinkedGamesSection({ games, run }: { games: LinkedGame[]; run: Run }) {
       <PanelSectionRow>
         <ButtonItem
           layout="below"
-          onClick={() =>
-            showModal(<LinkGameModal linked={games} onPick={(game) => save([...games, game])} />)
-          }
+          onClick={() => showModal(<LinkGameModal linked={games} onPick={link} />)}
         >
           Link a game
         </ButtonItem>

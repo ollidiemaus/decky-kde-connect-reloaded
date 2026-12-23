@@ -12,10 +12,15 @@ from .runner import ProgramError
 
 _UNIT = "decky-kde-connect-reloaded.service"
 _DISPLAY = re.compile(r":\d+(\.\d+)?")
+_DISPLAY_TIMEOUT = 3  # seconds; a working display answers at once
 
 
 class StartError(Exception):
     """KDE Connect couldn't be started; the message is for the user."""
+
+
+class DisplayRefused(ProgramError):
+    """The display let nobody in: it is gone, or busy for a moment."""
 
 
 class Daemon:
@@ -38,8 +43,12 @@ class Daemon:
         display = published.get("DISPLAY", "").strip("\"'")
         if not _DISPLAY.fullmatch(display):
             return None
-        answer = self.runner.run("xprop", "-display", display, "-root", "GAMESCOPE_PID")
-        return display if answer.ok and "=" in answer.stdout else None
+        answer = self.runner.run(
+            "xprop", "-display", display, "-root", "GAMESCOPE_PID", timeout=_DISPLAY_TIMEOUT
+        )
+        if not answer.ok:
+            raise DisplayRefused(f"xprop: {answer.short_error()}")
+        return display if "=" in answer.stdout else None
 
     def running(self):
         answer = self.runner.run("systemctl", "--user", "is-active", _UNIT)
@@ -64,7 +73,7 @@ class Daemon:
             "--property=Type=exec",
             "--property=TimeoutStopSec=5",
             # The user's service manager may still have a desktop session's
-            # Wayland settings. Phone input only reaches gamescope through X11.
+            # Wayland settings. A Device's input only reaches gamescope through X11.
             "--property=UnsetEnvironment=WAYLAND_DISPLAY",
             f"--setenv=DISPLAY={display}",
             "--setenv=QT_QPA_PLATFORM=xcb",

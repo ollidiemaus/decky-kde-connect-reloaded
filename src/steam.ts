@@ -5,8 +5,8 @@
 import { Router } from "@decky/ui";
 import { Game, reportRunningGames, settle } from "./backend";
 
-// Steam's own list of running games can lag this far behind a real exit.
-const RUNNING_APPS_LAG_MS = 15_000;
+// Steam's own list of running games can lag about 15 seconds behind a real exit.
+const RUNNING_APPS_LAG_MS = 20_000;
 const RESEND_MS = 5_000;
 
 /** Steam hands app IDs around as uint32, sometimes as a signed number. */
@@ -99,8 +99,10 @@ export function watchRunningGames(): () => void {
   const lifetime = SteamClient.GameSessions.RegisterForAppLifetimeNotifications((n) => {
     if (n.bRunning) {
       const appId = uint32(n.unAppID) || launching;
-      launching = 0;
+      // Another game's launch may still be waiting for its own notification.
+      if (appId === launching) launching = 0;
       if (!appId) return;
+      loadedWith.delete(appId); // from now on its instance ID stands for it
       instances.set(n.nInstanceID, appId);
       void report();
       return;

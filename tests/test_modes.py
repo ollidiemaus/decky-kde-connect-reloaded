@@ -130,7 +130,7 @@ def test_a_stale_file_naming_a_dead_display_means_not_in_game_mode(deck):
     deck.set(displays={})
     deck.use("always_on")
     assert deck.daemon is None
-    assert deck.state()["error"] is None
+    assert deck.state()["problem"] is None
 
 
 def test_shutting_down_stops_kde_connect_for_good(deck):

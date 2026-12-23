@@ -48,6 +48,7 @@ class Deck:
         self.failures = []
         self.game_mode()
         self.backend = self.new_backend()
+        self.play()  # the frontend has loaded, and no game runs
 
     def _install(self, name, text):
         program = self.bin / name
@@ -90,6 +91,13 @@ class Deck:
     def desktop_mode(self):
         """Desktop Mode, with gamescope's file left behind and the display reused."""
         self.set(displays={":0": "desktop"})
+
+    def display_refuses(self):
+        """No program can open a display, for a moment or because it is gone."""
+        self.set(displays={})
+
+    def display_hangs(self):
+        self._install("xprop", "#!/bin/sh\nexec /bin/sleep 30\n")
 
     def desktop_daemon(self):
         self.set(daemon={"unit": "desktop", "display": ":0", "command": "kdeconnectd"})

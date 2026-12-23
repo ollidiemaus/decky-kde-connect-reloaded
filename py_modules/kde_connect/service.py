@@ -4,11 +4,12 @@ One rule decides whether KDE Connect should run (_wanted). Every change and
 every supervision step re-applies it; applying it twice does nothing extra.
 """
 
+import contextlib
 import logging
 import threading
 import time
 
-from .daemon import Daemon, StartError
+from .daemon import Daemon, DisplayRefused, StartError
 from .devices import DeviceError, Devices
 from .runner import ProgramError, Runner
 from .store import ALWAYS_ON, LINKED_GAMES, MODES, OFF, SettingsStore, clean_games, is_app_id
@@ -21,6 +22,8 @@ _COULDNT_STOP = "couldn't be stopped"
 _SETTLED = 30
 # Seconds to wait before trying a failed start again; the last one repeats.
 _RETRY_WAITS = (5, 10, 20, 40, 60)
+# A display that has refused for this many seconds is gone, not just busy.
+_REFUSAL_GRACE = 5
 
 
 class Backend:
@@ -47,32 +50,38 @@ class Backend:
         self._mode, self._linked_games = self._store.load()
         self._running_games = frozenset()  # never stored: the frontend reports them
         self._shut_down = False
-        self._error = None  # what the panel shows until it is resolved
+        self._problem = None  # what the panel shows until it is resolved
         self._started_at = None  # when this backend last started the daemon
         self._failed_starts = 0  # in the current run of failures
         self._retry_at = 0
+        self._refused_since = None  # when the display began to refuse
+        self._announcement = None  # a failed start the user hasn't been told about
+        self._frontend_listens = False
 
     # The panel's view.
 
     def get_state(self):
-        error = self._error
+        problem = self._problem
         display, running, devices = None, False, []
         try:
             running = self._daemon.running()
             if self._mode != OFF:
-                display = self._daemon.game_mode_display()
+                try:
+                    display = self._daemon.game_mode_display()
+                except DisplayRefused:
+                    pass  # as after leaving Game Mode
             if running:
                 devices = self._devices.list()
         except ProgramError as exc:
-            error = error or str(exc)
+            problem = problem or str(exc)
         except DeviceError as exc:
             # A daemon that has just started isn't on D-Bus yet.
             self._log.info("Devices can't be read: %s", exc)
         return _ok(
             mode=self._mode,
             running=running,
-            reason=self._reason(running, display, error),
-            error=error,
+            reason=self._reason(running, display, problem),
+            problem=problem,
             linked_games=[
                 {**game, "running": game["app_id"] in self._running_games}
                 for game in self._linked_games
@@ -80,31 +89,31 @@ class Backend:
             devices=devices,
         )
 
-    def _reason(self, running, display, error):
+    def _reason(self, running, display, problem):
         games = self._running_linked_games()
         if running:
             if self._mode == ALWAYS_ON:
                 return "On: the Mode is Always on"
             if self._mode == LINKED_GAMES and games:
                 return f"On: {', '.join(games)} {'is' if len(games) == 1 else 'are'} running"
-            return f"On: KDE Connect {_COULDNT_STOP if error else 'is about to stop'}"
+            return f"On: KDE Connect {_COULDNT_STOP if problem else 'is about to stop'}"
         if self._mode == OFF:
             return "Off: the Mode is Off"
         if display is None:
-            if error:
+            if problem:
                 return "Off: can't tell whether the Deck is in Game Mode"
             return "Off: the Deck isn't in Game Mode"
         if self._mode == LINKED_GAMES and not self._linked_games:
             return "Off: no game is linked yet"
         if self._mode == LINKED_GAMES and not games:
             return "Off: no Linked game is running"
-        return f"Off: KDE Connect {_COULDNT_START if error else 'is about to start'}"
+        return f"Off: KDE Connect {_COULDNT_START if problem else 'is about to start'}"
 
     # Changes.
 
     def set_mode(self, mode):
         if mode not in MODES:
-            return _fail("bad_mode", f"Not a Mode: {mode!r}")
+            return _fail(f"Not a Mode: {mode!r}")
         with self._lock:
             try:
                 self._store.save(mode, self._linked_games)
@@ -120,7 +129,7 @@ class Backend:
         try:
             games = clean_games(games)
         except ValueError as exc:
-            return _fail("bad_game", str(exc))
+            return _fail(str(exc))
         with self._lock:
             try:
                 self._store.save(self._mode, games)
@@ -131,12 +140,17 @@ class Backend:
         return _ok()
 
     def report_running_games(self, app_ids):
-        """Take over the complete set of games Steam runs right now."""
+        """Take over the complete set of games Steam runs right now.
+
+        The frontend's first report also says that it listens by now.
+        """
         if not isinstance(app_ids, list) or not all(is_app_id(app_id) for app_id in app_ids):
-            return _fail("bad_game", f"Not a list of app IDs: {app_ids!r}")
+            return _fail(f"Not a list of app IDs: {app_ids!r}")
         with self._lock:
             self._running_games = frozenset(app_ids)
             self._apply()
+            self._frontend_listens = True
+            self._announce()
         return _ok()
 
     # Devices.
@@ -163,10 +177,10 @@ class Backend:
         """Run an action on the plugin's own daemon, never on Desktop Mode's."""
         try:
             if not self._daemon.running():
-                return _fail("not_running", "KDE Connect must be on for this")
+                return _fail("KDE Connect must be on for this")
             action()
         except (DeviceError, ProgramError) as exc:
-            return _fail("device", str(exc))
+            return _fail(str(exc))
         return _ok()
 
     # The plugin's life.
@@ -181,59 +195,84 @@ class Backend:
         """Stop KDE Connect for good: the plugin is being unloaded."""
         with self._lock:
             self._shut_down = True
-            self._apply()
-        return _ok()
+            for _ in range(2):  # no supervision step will try again
+                self._apply()
+                if self._problem is None:
+                    return _ok()
+            return _fail(self._problem)
 
     def _not_saved(self, what, exc):
         self._log.error("Settings can't be saved: %s", exc)
-        return _fail("not_saved", f"{what} couldn't be saved: {exc.strerror or exc}")
+        return _fail(f"{what} couldn't be saved: {exc.strerror or exc}")
 
     # The rule.
 
     def _running_linked_games(self):
         return [g["name"] for g in self._linked_games if g["app_id"] in self._running_games]
 
-    def _wanted(self, display):
-        if self._shut_down or display is None:
+    def _wanted(self):
+        """Whether KDE Connect should run, given that the Deck is in Game Mode."""
+        if self._shut_down or self._mode == OFF:
             return False
-        if self._mode == LINKED_GAMES:
-            return bool(self._running_linked_games())
-        return self._mode == ALWAYS_ON
+        return self._mode == ALWAYS_ON or bool(self._running_linked_games())
 
     def _apply(self):
         """Make the daemon match the rule. Called with the lock held."""
         try:
             self._start_or_stop()
+        except DisplayRefused:
+            pass  # maybe just for a moment: change nothing yet
         except ProgramError as exc:
             # No answer is no reason to change anything: say so and try again.
-            if self._error != str(exc):
+            if self._problem != str(exc):
                 self._log.error("%s", exc)
-            self._error = str(exc)
+            self._problem = str(exc)
 
     def _start_or_stop(self):
-        try:
-            display = self._daemon.game_mode_display()
-        except ProgramError:
-            # Off is Off wherever the Deck is; the other Modes need to know.
-            if self._mode != OFF and not self._shut_down:
-                raise
-            display = None
+        if self._shut_down or self._mode == OFF:
+            # Off is Off wherever the Deck is, so this doesn't wait on the display.
+            self._stop()
+            if self._running_games and not self._shut_down:
+                with contextlib.suppress(ProgramError):
+                    self._game_mode_display()  # forgets the games after Game Mode
+            else:
+                self._refused_since = None
+            return
+        display = self._game_mode_display()
+        if display is None or not self._wanted():
+            self._stop()
+        elif not self._daemon.running():
+            self._start(display)
         else:
-            if display is None:
-                self._running_games = frozenset()  # Steam's games ended with Game Mode
-        running = self._daemon.running()
-        if not self._wanted(display):
-            if running:
-                self._daemon.stop()
-                self._log.info("KDE Connect stopped")
-            self._started_at = None
-            self._end_run_of_failures()
-        elif running:
-            self._error = None
+            self._problem = None
             if self._started_at is None or self._clock() - self._started_at >= _SETTLED:
                 self._end_run_of_failures()
-        else:
-            self._start(display)
+
+    def _game_mode_display(self):
+        """Steam's display, or None and no running games when Game Mode is over.
+
+        Raises DisplayRefused while a refusal may still be a passing one.
+        """
+        try:
+            display = self._daemon.game_mode_display()
+            self._refused_since = None
+        except DisplayRefused:
+            now = self._clock()
+            if self._refused_since is None:
+                self._refused_since = now
+            if now - self._refused_since < _REFUSAL_GRACE:
+                raise
+            display = None
+        if display is None:
+            self._running_games = frozenset()  # Steam's games ended with Game Mode
+        return display
+
+    def _stop(self):
+        if self._daemon.running():
+            self._daemon.stop()
+            self._log.info("KDE Connect stopped")
+        self._started_at = None
+        self._end_run_of_failures()
 
     def _start(self, display):
         """Start the daemon, unless a failed start is to be waited out first."""
@@ -255,27 +294,35 @@ class Backend:
         self._started_at = now
         self._log.info("KDE Connect started on display %s", display)
         if self._daemon.running():  # it may have died again already
-            self._error = None
+            self._problem = None
 
     def _start_failed(self, message):
         """Schedule the next attempt, and announce the first of a run of failures."""
         wait = _RETRY_WAITS[min(self._failed_starts, len(_RETRY_WAITS) - 1)]
         self._failed_starts += 1
         self._retry_at = self._clock() + wait
-        self._error = message
+        self._problem = message
         self._log.error("%s (attempt %d, next in %d s)", message, self._failed_starts, wait)
         if self._failed_starts == 1:
-            self._on_start_failed(message)
+            self._announcement = message
+            self._announce()
+
+    def _announce(self):
+        """Tell the user about a failed start, once the frontend can show it."""
+        if self._announcement is not None and self._frontend_listens:
+            self._on_start_failed(self._announcement)
+            self._announcement = None
 
     def _end_run_of_failures(self):
-        self._error = None
+        self._problem = None
         self._failed_starts = 0
         self._retry_at = 0
+        self._announcement = None
 
 
-def _ok(message="", **values):
-    return {"ok": True, "message": message, **values}
+def _ok(**values):
+    return {"ok": True, "message": "", **values}
 
 
-def _fail(error, message):
-    return {"ok": False, "error": error, "message": message}
+def _fail(message):
+    return {"ok": False, "message": message}

@@ -18,7 +18,7 @@ Under **Devices** you see the phones, tablets and computers KDE Connect knows, a
 
 ## Good to know
 
-- Pairings are shared with Desktop Mode, so you pair a phone only once. Desktop Mode's own KDE Connect is left alone, whatever the Mode is.
+- Pairings are shared with Desktop Mode, so you pair a Device only once. Desktop Mode's own KDE Connect is left alone, whatever the Mode is.
 - A Linked game has exited when everything Steam started for it has ended. With a launcher that stays open, like Battle.net in front of WoW, KDE Connect stays on until the launcher closes.
 - The original plugin can be installed at the same time, but don't switch both on: the original stops every KDE Connect on the Deck, this plugin's included.
 - Only current stable SteamOS is supported. Other systems with a gamescope session may work if they have `kdeconnectd`, `systemd` and `xprop`.

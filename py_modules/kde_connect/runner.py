@@ -64,7 +64,7 @@ class Runner:
         )
         return env
 
-    def run(self, program, *args):
+    def run(self, program, *args, timeout=TIMEOUT):
         """Run a program to its end. A non-zero exit code is an answer, not an error."""
         executable = self.find(program)
         if executable is None:
@@ -78,10 +78,10 @@ class Runner:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=TIMEOUT,
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:
-            raise ProgramError(f"{program} didn't answer within {TIMEOUT} seconds") from exc
+            raise ProgramError(f"{program} didn't answer within {timeout} seconds") from exc
         except OSError as exc:
             raise ProgramError(f"{program} can't be run: {exc}") from exc
         return Output(done.returncode, done.stdout, done.stderr)

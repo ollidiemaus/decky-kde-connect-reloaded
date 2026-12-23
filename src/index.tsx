@@ -6,11 +6,13 @@ import { Panel, TITLE } from "./Panel";
 import { watchRunningGames } from "./steam";
 
 export default definePlugin(() => {
-  const stopWatching = watchRunningGames();
   // Also with the panel closed: a failed start is the one thing worth a toast.
   const startFailed = addEventListener<[message: string]>(START_FAILED, (message) => {
     toaster.toast({ title: TITLE, body: message });
   });
+  // After the listener: the first report makes the backend announce a failed
+  // start from before the frontend loaded.
+  const stopWatching = watchRunningGames();
   return {
     name: TITLE,
     titleView: <div className={staticClasses.Title}>{TITLE}</div>,

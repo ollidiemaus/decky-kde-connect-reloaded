@@ -34,7 +34,7 @@ class Plugin:
             return await asyncio.to_thread(getattr(self._backend, name), *args)
         except Exception as exc:  # never let the panel see a raw exception
             decky.logger.exception("%s failed", name)
-            return {"ok": False, "error": "internal", "message": f"Unexpected error: {exc}"}
+            return {"ok": False, "message": f"Unexpected error: {exc}"}
 
     async def get_state(self):
         return await self._call("get_state")
@@ -94,6 +94,3 @@ class Plugin:
         if self._backend:
             await self._call("shut_down")
         decky.logger.info("KDE Connect Reloaded unloaded")
-
-    async def _uninstall(self):
-        pass
